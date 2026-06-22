@@ -1,93 +1,49 @@
 name: Sync WTA data (Tennis Hub)
 
-# Keeps a WTA match-data mirror up to date by pulling Jeff Sackmann's published
-# CSVs once a day. GitHub's runners have open internet access, so they can reach
-# Sackmann's repo even though the Replit container cannot.
-#
-# Unauthenticated requests from Actions runner IPs get rate-limited/blocked by
-# GitHub (404 on raw, auth prompt on clone), so we use actions/checkout to pull
-# Sackmann's repo — it authenticates automatically with the built-in token.
-#
-# Put this file in your mirror repo at: .github/workflows/wta-mirror-sync.yml
+# TEMPORARY DIAGNOSTIC VERSION.
+# This does NOT sync data. It probes GitHub a few different ways and prints the
+# HTTP status of each, so we can see exactly why the runner can't reach
+# Sackmann's repo. Run it once (Actions -> this workflow -> Run workflow),
+# screenshot the "Probe GitHub access" step, then we'll restore the real sync.
 
 on:
-  schedule:
-    - cron: "30 6 * * *"   # every day at ~06:30 UTC
-  workflow_dispatch: {}     # also lets you run it manually from the Actions tab
+  workflow_dispatch: {}
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
-      # Checks out THIS mirror repo (at the workspace root) with push access.
-      - uses: actions/checkout@v4
-
-      # Checks out Sackmann's public WTA repo into ./sackmann using the built-in
-      # token (authenticated -> no anonymous rate limit).
-      - name: Checkout Sackmann WTA data
-        uses: actions/checkout@v4
-        with:
-          repository: JeffSackmann/tennis_wta
-          path: sackmann
-          fetch-depth: 1
-
-      - name: Assemble yearly WTA CSVs
+      - name: Probe GitHub access
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -uo pipefail
+          set +e
 
-          echo "--- wta_matches files in Sackmann checkout ---"
-          ls -1 sackmann | grep -i 'wta_matches' || echo "(none matched 'wta_matches')"
-          echo "----------------------------------------------"
+          echo "== 1. Authenticated API: Sackmann WTA repo =="
+          curl -sS -o /dev/null -w "  api repos/JeffSackmann/tennis_wta -> HTTP %{http_code}\n" \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/JeffSackmann/tennis_wta
 
-          YEAR=$(date -u +%Y)
-          got_any=0
-          for Y in "$YEAR" "$((YEAR-1))" "$((YEAR-2))"; do
-            out="wta_matches_$Y.csv"
-            tmp="$out.tmp"
-            : > "$tmp"
-            wrote=0
-            # Main draw is canonical; qual_itf adds qualifying + ITF rows
-            # (a disjoint set), so concatenate both when present.
-            for variant in "wta_matches_$Y.csv" "wta_matches_qual_itf_$Y.csv"; do
-              src="sackmann/$variant"
-              if [ -s "$src" ]; then
-                if [ "$wrote" = "0" ]; then
-                  cat "$src" >> "$tmp"          # keep header from first file
-                  wrote=1
-                else
-                  tail -n +2 "$src" >> "$tmp"    # drop duplicate header
-                fi
-                echo "  added $variant"
-              else
-                echo "  missing $variant"
-              fi
-            done
-            if [ "$wrote" = "1" ]; then
-              mv "$tmp" "$out"
-              echo "  wrote $out ($(wc -l < "$out") lines)"
-              got_any=1
-            else
-              rm -f "$tmp"
-              echo "  no data for $Y (skipping)"
-            fi
-          done
+          echo "== 2. Authenticated API: control repo (actions/checkout) =="
+          curl -sS -o /dev/null -w "  api repos/actions/checkout -> HTTP %{http_code}\n" \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/actions/checkout
 
-          if [ "$got_any" = "0" ]; then
-            echo "ERROR: no WTA match files found in the Sackmann checkout. See the file list above." >&2
-            exit 1
-          fi
+          echo "== 3. Anonymous raw: Sackmann WTA 2024 (master) =="
+          curl -sS -o /dev/null -w "  raw master/wta_matches_2024.csv -> HTTP %{http_code}\n" \
+            https://raw.githubusercontent.com/JeffSackmann/tennis_wta/master/wta_matches_2024.csv
 
-      - name: Commit & push if changed
-        run: |
-          git config user.name "wta-sync-bot"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add wta_matches_*.csv
-          if git diff --cached --quiet; then
-            echo "No changes."
-          else
-            git commit -m "Sync WTA data $(date -u +%F)"
-            git push
-          fi
+          echo "== 4. Authenticated raw: Sackmann WTA 2024 (master) =="
+          curl -sS -o /dev/null -w "  raw(auth) master/wta_matches_2024.csv -> HTTP %{http_code}\n" \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            https://raw.githubusercontent.com/JeffSackmann/tennis_wta/master/wta_matches_2024.csv
+
+          echo "== 5. Anonymous raw: control file (actions/checkout README) =="
+          curl -sS -o /dev/null -w "  raw actions/checkout/README.md -> HTTP %{http_code}\n" \
+            https://raw.githubusercontent.com/actions/checkout/main/README.md
+
+          echo ""
+          echo "Send me all five HTTP codes above."
