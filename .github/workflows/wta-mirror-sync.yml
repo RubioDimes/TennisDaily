@@ -23,7 +23,8 @@ jobs:
       - name: Download WTA match CSVs from Sackmann
         run: |
           set -uo pipefail
-          BASE="https://raw.githubusercontent.com/JeffSackmann/tennis_wta/master"
+          REPO="https://raw.githubusercontent.com/JeffSackmann/tennis_wta"
+          BRANCHES="main master"          # Sackmann's default branch is 'main'
           YEAR=$(date -u +%Y)
           got_any=0
           for Y in "$YEAR" "$((YEAR-1))" "$((YEAR-2))"; do
@@ -34,16 +35,19 @@ jobs:
             # Main draw is the canonical file; qual_itf adds qualifying + ITF
             # rows (a disjoint set), so we concatenate both when present.
             for variant in "wta_matches_$Y.csv" "wta_matches_qual_itf_$Y.csv"; do
-              code=$(curl -sSL -w "%{http_code}" -o part.csv "$BASE/$variant" || echo "000")
-              echo "  $variant -> HTTP $code"
-              if [ "$code" = "200" ] && [ -s part.csv ]; then
-                if [ "$wrote" = "0" ]; then
-                  cat part.csv >> "$tmp"          # keep header from first file
-                  wrote=1
-                else
-                  tail -n +2 part.csv >> "$tmp"    # drop duplicate header
+              for BR in $BRANCHES; do
+                code=$(curl -sSL -w "%{http_code}" -o part.csv "$REPO/$BR/$variant" || echo "000")
+                echo "  $BR/$variant -> HTTP $code"
+                if [ "$code" = "200" ] && [ -s part.csv ]; then
+                  if [ "$wrote" = "0" ]; then
+                    cat part.csv >> "$tmp"          # keep header from first file
+                    wrote=1
+                  else
+                    tail -n +2 part.csv >> "$tmp"    # drop duplicate header
+                  fi
+                  break                              # got this variant; next variant
                 fi
-              fi
+              done
             done
             rm -f part.csv
             if [ "$wrote" = "1" ]; then
@@ -71,3 +75,4 @@ jobs:
             git commit -m "Sync WTA data $(date -u +%F)"
             git push
           fi
+
