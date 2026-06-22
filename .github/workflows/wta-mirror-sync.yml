@@ -4,6 +4,10 @@ name: Sync WTA data (Tennis Hub)
 # CSVs once a day. GitHub's runners have open internet access, so they can reach
 # Sackmann's repo even though the Replit container cannot.
 #
+# Unauthenticated requests from Actions runner IPs get rate-limited/blocked by
+# GitHub (404 on raw, auth prompt on clone), so we use actions/checkout to pull
+# Sackmann's repo — it authenticates automatically with the built-in token.
+#
 # Put this file in your mirror repo at: .github/workflows/wta-mirror-sync.yml
 
 on:
@@ -18,25 +22,25 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
+      # Checks out THIS mirror repo (at the workspace root) with push access.
       - uses: actions/checkout@v4
 
-      - name: Download WTA match CSVs from Sackmann
+      # Checks out Sackmann's public WTA repo into ./sackmann using the built-in
+      # token (authenticated -> no anonymous rate limit).
+      - name: Checkout Sackmann WTA data
+        uses: actions/checkout@v4
+        with:
+          repository: JeffSackmann/tennis_wta
+          path: sackmann
+          fetch-depth: 1
+
+      - name: Assemble yearly WTA CSVs
         run: |
           set -uo pipefail
 
-          # Clone Sackmann's repo directly. Per-file raw.githubusercontent
-          # downloads were returning 404 on the runner, but a full git clone of
-          # a public repo is reliable. --depth 1 keeps it fast.
-          rm -rf sackmann
-          echo "Cloning JeffSackmann/tennis_wta ..."
-          if ! git clone --depth 1 https://github.com/JeffSackmann/tennis_wta.git sackmann; then
-            echo "ERROR: git clone failed — is the repo URL correct/public?" >&2
-            exit 1
-          fi
-
-          echo "--- wta_matches files found in repo ---"
+          echo "--- wta_matches files in Sackmann checkout ---"
           ls -1 sackmann | grep -i 'wta_matches' || echo "(none matched 'wta_matches')"
-          echo "---------------------------------------"
+          echo "----------------------------------------------"
 
           YEAR=$(date -u +%Y)
           got_any=0
@@ -71,10 +75,8 @@ jobs:
             fi
           done
 
-          rm -rf sackmann
-
           if [ "$got_any" = "0" ]; then
-            echo "ERROR: no WTA match files found in the cloned repo. See the file list above." >&2
+            echo "ERROR: no WTA match files found in the Sackmann checkout. See the file list above." >&2
             exit 1
           fi
 
@@ -89,4 +91,3 @@ jobs:
             git commit -m "Sync WTA data $(date -u +%F)"
             git push
           fi
-
