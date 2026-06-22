@@ -1,0 +1,40 @@
+on:
+  schedule:
+    - cron: "30 6 * * *"   # every day at ~06:30 UTC
+  workflow_dispatch: {}     # also lets you run it manually from the Actions tab
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download WTA match CSVs from Sackmann
+        run: |
+          set -euo pipefail
+          BASE="https://raw.githubusercontent.com/JeffSackmann/tennis_wta/master"
+          YEAR=$(date -u +%Y)
+          for Y in "$YEAR" "$((YEAR-1))" "$((YEAR-2))"; do
+            echo "Fetching wta_matches_qual_itf_$Y.csv -> wta_matches_$Y.csv"
+            if curl -fsSL "$BASE/wta_matches_qual_itf_$Y.csv" -o "wta_matches_$Y.csv"; then
+              echo "  ok ($(wc -l < "wta_matches_$Y.csv") lines)"
+            else
+              echo "  skip $Y (not published yet)"
+              rm -f "wta_matches_$Y.csv"
+            fi
+          done
+
+      - name: Commit & push if changed
+        run: |
+          git config user.name "wta-sync-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add wta_matches_*.csv
+          if git diff --cached --quiet; then
+            echo "No changes."
+          else
+            git commit -m "Sync WTA data $(date -u +%F)"
+            git push
+          fi
