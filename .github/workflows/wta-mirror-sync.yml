@@ -23,8 +23,21 @@ jobs:
       - name: Download WTA match CSVs from Sackmann
         run: |
           set -uo pipefail
-          REPO="https://raw.githubusercontent.com/JeffSackmann/tennis_wta"
-          BRANCHES="main master"          # Sackmann's default branch is 'main'
+
+          # Clone Sackmann's repo directly. Per-file raw.githubusercontent
+          # downloads were returning 404 on the runner, but a full git clone of
+          # a public repo is reliable. --depth 1 keeps it fast.
+          rm -rf sackmann
+          echo "Cloning JeffSackmann/tennis_wta ..."
+          if ! git clone --depth 1 https://github.com/JeffSackmann/tennis_wta.git sackmann; then
+            echo "ERROR: git clone failed — is the repo URL correct/public?" >&2
+            exit 1
+          fi
+
+          echo "--- wta_matches files found in repo ---"
+          ls -1 sackmann | grep -i 'wta_matches' || echo "(none matched 'wta_matches')"
+          echo "---------------------------------------"
+
           YEAR=$(date -u +%Y)
           got_any=0
           for Y in "$YEAR" "$((YEAR-1))" "$((YEAR-2))"; do
@@ -32,24 +45,22 @@ jobs:
             tmp="$out.tmp"
             : > "$tmp"
             wrote=0
-            # Main draw is the canonical file; qual_itf adds qualifying + ITF
-            # rows (a disjoint set), so we concatenate both when present.
+            # Main draw is canonical; qual_itf adds qualifying + ITF rows
+            # (a disjoint set), so concatenate both when present.
             for variant in "wta_matches_$Y.csv" "wta_matches_qual_itf_$Y.csv"; do
-              for BR in $BRANCHES; do
-                code=$(curl -sSL -w "%{http_code}" -o part.csv "$REPO/$BR/$variant" || echo "000")
-                echo "  $BR/$variant -> HTTP $code"
-                if [ "$code" = "200" ] && [ -s part.csv ]; then
-                  if [ "$wrote" = "0" ]; then
-                    cat part.csv >> "$tmp"          # keep header from first file
-                    wrote=1
-                  else
-                    tail -n +2 part.csv >> "$tmp"    # drop duplicate header
-                  fi
-                  break                              # got this variant; next variant
+              src="sackmann/$variant"
+              if [ -s "$src" ]; then
+                if [ "$wrote" = "0" ]; then
+                  cat "$src" >> "$tmp"          # keep header from first file
+                  wrote=1
+                else
+                  tail -n +2 "$src" >> "$tmp"    # drop duplicate header
                 fi
-              done
+                echo "  added $variant"
+              else
+                echo "  missing $variant"
+              fi
             done
-            rm -f part.csv
             if [ "$wrote" = "1" ]; then
               mv "$tmp" "$out"
               echo "  wrote $out ($(wc -l < "$out") lines)"
@@ -59,8 +70,11 @@ jobs:
               echo "  no data for $Y (skipping)"
             fi
           done
+
+          rm -rf sackmann
+
           if [ "$got_any" = "0" ]; then
-            echo "ERROR: downloaded zero WTA files. Check the HTTP codes above (wrong filename or branch?)." >&2
+            echo "ERROR: no WTA match files found in the cloned repo. See the file list above." >&2
             exit 1
           fi
 
